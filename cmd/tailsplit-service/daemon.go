@@ -599,6 +599,7 @@ func (d *daemon) watchOnce() {
 	r := d.engine
 	idle := len(d.busy) == 0 && d.loginStop == nil
 	state := d.status.BackendState
+	unknown := !d.known || state == "" || state == "NoState"
 	expiring := d.status.KeyExpiry != 0
 	pageOpen := time.Since(d.pageAt) < 20*time.Second
 	discoverDue := time.Since(d.discoverAt) >= 20*time.Second
@@ -617,6 +618,9 @@ func (d *daemon) watchOnce() {
 		}
 	case config.App.ConnectOnStart && exitNode(config) != "" && signedIn(state) && route != "" && retryDue && tunAvailable():
 		d.runDevice("connect", d.connect)
+	case unknown && route != "" && discoverDue:
+		// Started without a network, as at boot before the Wi-Fi joins: read the device once it has one.
+		d.runDevice("discover", d.discover)
 	case pageOpen && discoverDue && (state == "NeedsMachineAuth" || signedIn(state) && expiring):
 		d.runDevice("discover", d.discover)
 	}
