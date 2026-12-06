@@ -1,0 +1,29 @@
+id = "io.github.idy.tailsplit"
+name = "TailSplit"
+version = "0.1.0"
+kind = "service"
+description = "Route the handheld's traffic through an exit node of your own tailnet. Built-in GFWList rules and your own decide what goes through it and what stays direct; sign in by scanning a code in Services."
+subcategories = ["network"]
+color = "#1c5d99"
+license = "GPL-3.0-or-later"
+runtime = 1
+icon = "store/icon.png"
+
+[names]
+zh-CN = "TailSplit 分流"
+
+[descriptions]
+zh-CN = "通过你自己 tailnet 里的出口节点转发掌机的流量。内置 GFWList 规则，也可以自己添加规则，决定哪些走出口、哪些直连；在“服务”里扫码登录。"
+
+[links]
+website = "https://github.com/idy/tailsplit-gizlet"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/tailsplit-service"
+settings = "bin/tailsplit-settings"
