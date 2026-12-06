@@ -1,0 +1,67 @@
+name: CI
+
+# Pull requests build, verify and smoke-test the package. Every push to main
+# publishes a development release <version>-dev.<run number> to the Store's
+# dev channel; pushing the tag v<version> on a commit in main publishes the
+# stable release. Do not add paths filters.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request cancels the whole older run.
+concurrency:
+  group: store-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  package:
+    name: Build, verify and smoke-test (ARM64)
+    # A GitHub-hosted ARM64 VM: the smoke test runs the package natively under systemd.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # Writes this run's version, such as 0.1.0-dev.52, into the runner's gizlet.toml.
+      - uses: gizlet/.github/.github/actions/version@latest
+      - name: Install raylib build and preview dependencies
+        run: sudo apt-get update -qq && sudo apt-get install -y cmake libclang-dev xorg-dev libgl1-mesa-dev squashfs-tools xvfb xauth
+      - name: Build the package
+        run: ./scripts/dev.sh package
+      - name: Rebuild from scratch and compare
+        run: ./scripts/build.sh --clean-cache "$RUNNER_TEMP/rebuild" && cmp dist/*.gzl "$RUNNER_TEMP"/rebuild/*.gzl
+      - name: Test and verify the package
+        run: ./scripts/dev.sh test
+      - name: Smoke-test the service and its packaged settings entry
+        run: |
+          cmake -S "$(echo .cache/cargo-home/registry/src/*/raylib-sys-6.0.0/raylib)" -B "$RUNNER_TEMP/raylib" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_EXAMPLES=OFF -DGLFW_BUILD_WAYLAND=OFF -DGLFW_BUILD_X11=ON
+          cmake --build "$RUNNER_TEMP/raylib" --parallel
+          sudo env SMOKE_RAYLIB_LIB="$RUNNER_TEMP/raylib/raylib" ./scripts/smoke-test.sh dist/*.gzl
+      - run: sha256sum dist/*.gzl | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gizlet-packages
+          path: dist/*.gzl
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: package
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main'))
+    permissions:
+      contents: write
+      id-token: write
+    uses: gizlet/.github/.github/workflows/store-channels.yml@latest
