@@ -1,6 +1,6 @@
 id = "io.github.idy.tailsplit"
 name = "TailSplit"
-version = "0.1.0"
+version = "0.1.1"
 kind = "service"
 description = "Route the handheld's traffic through an exit node of your own tailnet. Built-in GFWList rules and your own decide what goes through it and what stays direct; sign in by scanning a code in Services."
 subcategories = ["network"]
