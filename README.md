@@ -1,6 +1,6 @@
 # TailSplit for Gizlet OS
 
-[TailSplit](https://github.com/idy/tailsplit) packaged as a Gizlet service for Gizlet OS handhelds such as the R36S. It routes the handheld's traffic through an exit node of your own Tailscale network, your tailnet, and decides site by site what goes through it: in Split mode, sites on the built-in GFWList and in your own proxy rules use the exit node and the rest stays direct; in Global mode all Internet traffic uses it, with the local network kept direct. Everything on the handheld follows it, the browser, the Store, apps' AI and games alike.
+[TailSplit](https://github.com/idy/tailsplit) packaged as a Gizlet service for Gizlet OS handhelds such as the R36S. It routes the handheld's traffic through an exit node of your own Tailscale network, your tailnet, and decides site by site what goes through it: in Split mode, sites on the built-in GFWList, Gizlet's own sites and your own proxy rules use the exit node and the rest stays direct; in Global mode all Internet traffic uses it, with the local network kept direct. Everything on the handheld follows it, the browser, the Store, apps' AI and games alike.
 
 Store page: [gizlet.io/github.com/idy/tailsplit-gizlet](https://gizlet.io/github.com/idy/tailsplit-gizlet). It is not made or supported by Tailscale Inc.
 
@@ -43,6 +43,7 @@ Then the page shows:
 | **Exit node** | Another exit node of the tailnet |
 | **Test the exit node's latency** | A Tailscale ping to the exit node, direct or relayed |
 | GFWList | The rule list's size and date: the built-in snapshot until you update it |
+| Gizlet sites | Split mode: `gizlet.io`, `pocketlibrary.cc` and `idy.dev`, with their subdomains, which GFWList does not list, always use the exit node unless your direct rules say otherwise |
 | **Update built-in rules** | Downloads GFWList again (from GitHub, or its jsDelivr mirror) and reconnects with it |
 | **Other traffic** | Split mode: whether sites outside the rules go direct or through the exit node |
 | **Keep the local network direct** | Global mode: private addresses and local names such as `.local` and `.lan` bypass the exit node, so SSH, printers and mDNS keep working (on by default) |
@@ -52,7 +53,7 @@ Then the page shows:
 | **Device name** | The handheld's name in the tailnet; empty follows the system's name |
 | **Sign out** | Asks first, then disconnects and removes the handheld from your tailnet |
 
-Your direct rules take precedence over proxy rules and GFWList. Changing a setting while connected reconnects within a few seconds.
+Your direct rules take precedence over proxy rules, Gizlet's sites and GFWList. Changing a setting while connected reconnects within a few seconds.
 
 While the switch is on, the service connects at boot, tries again every 30 seconds while the exit node or the network is unavailable, and reconnects when the Wi-Fi comes back after sleep.
 

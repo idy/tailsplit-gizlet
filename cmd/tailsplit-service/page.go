@@ -111,6 +111,7 @@ var texts = map[string][2]string{
 	"gfwlist.updated":   {"Updated %s", "更新于 %s"},
 	"gfwlist.count":     {"%d domains · ", "%d 条 · "},
 	"gfwlist.custom":    {"Your list", "自定义规则源"},
+	"sites":             {"Gizlet sites", "Gizlet 站点"},
 	"refresh":           {"Update built-in rules", "更新内置规则"},
 	"refreshing":        {"Updating rules", "正在更新规则"},
 	"final":             {"Other traffic", "未匹配流量"},
@@ -224,7 +225,8 @@ func buildPage(lang string, s *State, now time.Time) page {
 		return page{Rows: append(rows, row{Type: "busy", Label: t("busy.logout")}), Refresh: 1}
 	}
 	switch {
-	case !s.Known:
+	case !s.Known || loading(s.Backend):
+		// A device still starting, as at boot before the Wi-Fi joins, is not signed out.
 		return page{Rows: append(rows, row{Type: "section", Label: t("account")}, row{Type: "busy", Label: t("reading")}), Refresh: 1}
 	case s.Backend == "NeedsMachineAuth":
 		rows = append(rows,
@@ -327,6 +329,9 @@ func buildPage(lang string, s *State, now time.Time) page {
 		rows = append(rows, row{Type: "busy", Label: t("refreshing")})
 	} else {
 		rows = append(rows, row{Type: "info", Label: t("gfwlist"), Value: rulesValue(lang, s, now)})
+	}
+	if s.Mode != "global" {
+		rows = append(rows, row{Type: "info", Label: t("sites"), Value: strings.Join(siteDomains, ", ")})
 	}
 	rows = append(rows, row{Type: "button", ID: "refresh_rules", Label: t("refresh")})
 	if s.Mode == "global" {

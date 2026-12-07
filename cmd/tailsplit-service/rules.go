@@ -9,10 +9,30 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/idy/tailsplit"
 )
 
 // maxRule is the longest custom rule the keyboard accepts.
 const maxRule = 253
+
+// siteDomains are Gizlet's own sites and its author's, which GFWList does not
+// list. Like GFWList they are built-in rules: Split mode sends them and their
+// subdomains through the exit node, and the user's direct rules still win.
+var siteDomains = []string{"gizlet.io", "pocketlibrary.cc", "idy.dev"}
+
+// withSiteDomains adds siteDomains to the proxy domains of a connection's
+// configuration; config.yaml keeps only the user's own rules.
+func withSiteDomains(config tailsplit.Config) tailsplit.Config {
+	domains := slices.Clone(config.Rules.ProxyDomains)
+	for _, domain := range siteDomains {
+		if !slices.Contains(domains, domain) {
+			domains = append(domains, domain)
+		}
+	}
+	config.Rules.ProxyDomains = domains
+	return config
+}
 
 // parseRule turns what the user typed into a domain or a CIDR prefix. Pasted
 // URLs, wildcard prefixes and upper case are accepted and cleaned up.

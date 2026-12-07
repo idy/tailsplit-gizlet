@@ -2,7 +2,7 @@
 
 TailSplit routes the handheld's traffic through an exit node of your own Tailscale network, your *tailnet*, and decides site by site what goes through it. The browser, the Store, apps' AI and games all follow the same rules, with nothing to set up in each of them.
 
-- **Split or global.** In Split mode, sites on the built-in GFWList and in your own proxy rules use the exit node and everything else stays direct. Global mode sends all Internet traffic through it and keeps the local network direct, so SSH and printers keep working.
+- **Split or global.** In Split mode, sites on the built-in GFWList, Gizlet's own sites such as gizlet.io, and your own proxy rules use the exit node and everything else stays direct. Global mode sends all Internet traffic through it and keeps the local network direct, so SSH and printers keep working.
 - **Your own rules.** Add a domain or an IP range on the on-screen keyboard, as proxied or direct, and remove it again from the same page. GFWList ships with the service and updates when you ask.
 - **Sign in with your phone.** Press **Sign in**, scan the code and sign in to your Tailscale account in the phone's browser. A second code opens this handheld in the Tailscale admin console to turn off sign-in expiry, so it stays signed in until you sign out.
 - **Choose the exit node on the handheld.** Pick any online exit node of your tailnet, test its latency, and see the traffic going through it.

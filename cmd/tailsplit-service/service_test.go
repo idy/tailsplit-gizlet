@@ -159,6 +159,68 @@ func TestRulesAreAddedAndRemovedInTheirLists(t *testing.T) {
 	}
 }
 
+func TestGizletSitesUseTheExitNodeUnlessTheUserKeepsThemDirect(t *testing.T) {
+	d := testDaemon(t)
+	if err := d.seedRules(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := editConfig(d.stateDir, func(doc *yaml.Node) error {
+		if err := setValue(doc, "100.64.0.10", "tailscale", "exit_node"); err != nil {
+			return err
+		}
+		if err := setValue(doc, []string{"claude.ai", "idy.dev"}, "rules", "proxy_domains"); err != nil {
+			return err
+		}
+		return setValue(doc, []string{"pocketlibrary.cc"}, "rules", "direct_domains")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(d.stateDir, configName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := loadConfig(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config = withSiteDomains(config)
+	if want := []string{"claude.ai", "idy.dev", "gizlet.io", "pocketlibrary.cc"}; !slices.Equal(config.Rules.ProxyDomains, want) {
+		t.Fatalf("proxy domains %v, want %v", config.Rules.ProxyDomains, want)
+	}
+	compiled, err := tailsplit.CompileContext(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var box struct {
+		Route struct {
+			Rules []struct {
+				DomainSuffix []string `json:"domain_suffix"`
+				Outbound     string   `json:"outbound"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(compiled.JSON, &box); err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]string{}
+	for _, rule := range box.Route.Rules {
+		for _, domain := range rule.DomainSuffix {
+			if _, seen := first[domain]; !seen {
+				first[domain] = rule.Outbound
+			}
+		}
+	}
+	if first["gizlet.io"] == "" || first["gizlet.io"] == "direct" || first["idy.dev"] != first["gizlet.io"] {
+		t.Errorf("gizlet.io and idy.dev do not use the exit node: %v", first)
+	}
+	if first["pocketlibrary.cc"] != "direct" {
+		t.Errorf("the user's direct rule for pocketlibrary.cc lost to the built-in sites: %v", first)
+	}
+	if after, _ := os.ReadFile(filepath.Join(d.stateDir, configName)); string(after) != string(before) {
+		t.Error("connecting wrote the built-in sites into config.yaml")
+	}
+}
+
 func TestSettingsChangeConfigAndRefuseBadValues(t *testing.T) {
 	d := testDaemon(t)
 	for _, step := range []struct{ id, value string }{
@@ -298,7 +360,7 @@ func TestPageWhenConnected(t *testing.T) {
 		t.Errorf("exit display %q", r.Display)
 	}
 	data, _ := json.Marshal(p)
-	for _, want := range []string{"Connected · 42 ms", "Up 18 KB/s · Down 1.2 MB/s", "5412 domains · Built-in snapshot, 2026-12-04", "0.1.0 (TailSplit 0.9.13)"} {
+	for _, want := range []string{"Connected · 42 ms", "Up 18 KB/s · Down 1.2 MB/s", "5412 domains · Built-in snapshot, 2026-12-04", "gizlet.io, pocketlibrary.cc, idy.dev", "0.1.0 (TailSplit 0.9.13)"} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("connected page lacks %q", want)
 		}
@@ -315,6 +377,56 @@ func TestPageWhenConnected(t *testing.T) {
 	p = buildPage("en", st, now)
 	if p.Rows[0].Label != "Last attempt failed" || !strings.Contains(p.Rows[0].Body, "exit offline") || p.Rows[1].Label != "Update Gizlet OS to connect" {
 		t.Fatalf("notices: %+v", p.Rows[:2])
+	}
+}
+
+func TestReconnectingKeepsThePageSignedIn(t *testing.T) {
+	d := testDaemon(t)
+	if _, err := editConfig(d.stateDir, func(doc *yaml.Node) error {
+		return setValue(doc, "100.64.0.10", "tailscale", "exit_node")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	signedOut := func() bool {
+		p := buildPage("en", d.state(true), time.Now())
+		return findRow(p, "login") != nil
+	}
+	reading := func() bool {
+		p := buildPage("en", d.state(true), time.Now())
+		_, types := rowIDs(p)
+		return len(p.Rows) > 0 && p.Rows[len(p.Rows)-1].Label == "Reading TailSplit's state" && slices.Contains(types, "busy")
+	}
+
+	// A device that is still starting is neither signed in nor out.
+	d.onStatus(tailsplit.Status{Event: "status", BackendState: "NoState"})
+	if signedOut() || !reading() {
+		t.Fatal("a starting device shows as signed out")
+	}
+	running := tailsplit.Status{Event: "status", BackendState: "Running", NetworkName: "tail7a9c2.ts.net", ExitNode: "tokyo", ExitOnline: true,
+		ExitNodes: []tailsplit.ExitNode{{ID: "100.64.0.10", Name: "tokyo", Online: true, Selected: true}}}
+	d.onStatus(running)
+	if signedOut() || reading() {
+		t.Fatal("a running device does not show as signed in")
+	}
+	// Reconnecting starts the device again: preflight and the new engine
+	// report NoState, or nothing, before they reach the control server.
+	for _, s := range []tailsplit.Status{
+		{Event: "status", BackendState: "NoState", Phase: "preflight"},
+		{Event: "status", Phase: "preflight"},
+		{Event: "status", BackendState: "NoState"},
+	} {
+		d.onStatus(s)
+		if signedOut() || reading() {
+			t.Fatalf("the page left the signed-in device on %+v", s)
+		}
+		if st := d.state(true); st.Tailnet != "tail7a9c2.ts.net" || !st.ExitOnline || len(st.ExitNodes) != 1 {
+			t.Fatalf("the device's last status was lost on %+v: %+v", s, st)
+		}
+	}
+	// A signed-out device still says so.
+	d.onStatus(tailsplit.Status{Event: "status", BackendState: "NeedsLogin"})
+	if !signedOut() {
+		t.Fatal("a signed-out device does not offer to sign in")
 	}
 }
 
