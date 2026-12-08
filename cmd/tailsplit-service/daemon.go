@@ -242,14 +242,26 @@ func (d *daemon) recordError(p *Problem) {
 	d.lastErr, d.lastErrAt = p, time.Now()
 }
 
-// onStatus keeps the primary device's latest status.
+// onStatus keeps the primary device's latest status. Every connection,
+// reconnection and discovery starts the device again, and until it reaches
+// the control server it reports NoState, which says nothing about its
+// sign-in, so that does not replace what the device last said.
 func (d *daemon) onStatus(s tailsplit.Status) {
 	if s.Exit != "" {
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if loading(s.BackendState) && d.known && !loading(d.status.BackendState) {
+		return
+	}
 	d.status, d.known = s, true
+}
+
+// loading reports whether a backend state belongs to a device that does not
+// know yet whether it is signed in.
+func loading(state string) bool {
+	return state == "" || state == "NoState"
 }
 
 func (d *daemon) connected() bool {
@@ -283,6 +295,7 @@ func (d *daemon) connect(ctx context.Context) error {
 	if exitNode(config) == "" {
 		return &Problem{Code: "no_exit"}
 	}
+	config = withSiteDomains(config)
 	compiled, err := tailsplit.CompileContext(ctx, config)
 	if err != nil {
 		return err
@@ -599,7 +612,7 @@ func (d *daemon) watchOnce() {
 	r := d.engine
 	idle := len(d.busy) == 0 && d.loginStop == nil
 	state := d.status.BackendState
-	unknown := !d.known || state == "" || state == "NoState"
+	unknown := !d.known || loading(state)
 	expiring := d.status.KeyExpiry != 0
 	pageOpen := time.Since(d.pageAt) < 20*time.Second
 	discoverDue := time.Since(d.discoverAt) >= 20*time.Second

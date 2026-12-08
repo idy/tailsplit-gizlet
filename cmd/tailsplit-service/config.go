@@ -53,7 +53,8 @@ dns:
   magic_domains: []
 
 rules:
-  # split: GFWList and your proxy rules use the exit node, the rest goes direct.
+  # split: GFWList, Gizlet's sites (gizlet.io, pocketlibrary.cc, idy.dev) and
+  # your proxy rules use the exit node, the rest goes direct.
   # global: all Internet traffic uses the exit node.
   mode: split
   default_exit: main
