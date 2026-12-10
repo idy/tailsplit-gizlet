@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.4.1" }
+rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.5.0" }
 qrcode = { version = "0.15", default-features = false }
 serde_json = "1"
 
