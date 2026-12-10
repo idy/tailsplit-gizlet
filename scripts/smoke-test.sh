@@ -12,12 +12,21 @@
 # is clean and fast, that its state survives a restart, and that it leaves no
 # network configuration, process or file behind. It never connects, so no TUN
 # interface is made. Needs root, systemd and jq.
+#
+# Run as is, the service runs as root, as Gizlet OS before services ran as
+# their own users runs it. With SMOKE_UID=N it runs as user and group N with
+# only the capabilities its manifest declares (AmbientCapabilities= and
+# CapabilityBoundingSet=), in a state folder owned by N, and the settings
+# helper runs as N too, as a Gizlet OS that runs services as their own users
+# does; the test then also checks the process's user and capabilities.
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 FILE.gzl" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "smoke-test.sh needs root" >&2; exit 2; }
 [ "$(uname -s)/$(uname -m)" = Linux/aarch64 ] || { echo "smoke-test.sh needs ARM64 Linux" >&2; exit 2; }
 package=$(readlink -f "$1")
+uid=${SMOKE_UID:-0}
+case $uid in '' | *[!0-9]*) echo "SMOKE_UID must be a number" >&2; exit 2 ;; esac
 
 id=io.github.idy.tailsplit
 unit=gizlet-service-$id.service
@@ -70,12 +79,27 @@ mkdir -p "$install" "$(dirname "$state")"
 unzip -q "$package" -d "$install"
 (cd "$install" && sha256sum --quiet -c CHECKSUMS)
 [ "$(jq -r '.schema, .kind, .entry, .settings' "$install/manifest.json" | tr '\n' ' ')" = "2 service bin/tailsplit-service bin/tailsplit-settings " ] || fail "manifest.json"
+[ "$(jq -c .capabilities "$install/manifest.json")" = '["CAP_NET_ADMIN"]' ] || fail "manifest.json does not declare CAP_NET_ADMIN"
 "$install/bin/tailsplit-service" --version
 
 before=$work/network-before
 network_snapshot >"$before"
 
-step "start"
+# Running as its own user: the state folder is the service's, and the folders
+# above it only let it through, as on the device.
+account=
+if [ "$uid" != 0 ]; then
+	capabilities=$(jq -r '.capabilities // [] | join(" ")' "$install/manifest.json")
+	account="User=$uid
+Group=$uid
+AmbientCapabilities=$capabilities
+CapabilityBoundingSet=$capabilities"
+	chmod 0711 "$work" "$work/service-data"
+	mkdir -m 0700 "$state"
+	chown "$uid:$uid" "$state"
+fi
+
+step "start (user $uid)"
 cat >"/run/systemd/system/$unit" <<UNIT
 [Unit]
 Description=Gizlet service $id (smoke test)
@@ -94,6 +118,7 @@ RuntimeDirectory=gizlet-services/$id
 RuntimeDirectoryMode=0700
 PrivateTmp=yes
 StandardInput=null
+$account
 UNIT
 systemctl daemon-reload
 systemctl start "$unit"
@@ -110,18 +135,35 @@ wait_for_socket
 pid=$(systemctl show -p MainPID --value "$unit")
 [ "$(readlink "/proc/$pid/exe")" = "$install/bin/tailsplit-service" ] || fail "the unit's main process is not tailsplit-service"
 [ "$(stat -c %a "$socket")" = 600 ] || fail "the socket is not private"
+[ "$(stat -c %u "$socket")" = "$uid" ] || fail "the socket is not the service user's"
+status_field() { awk -v key="$1:" '$1 == key { print $2 }' "/proc/$pid/status"; }
+[ "$(status_field Uid)" = "$uid" ] || fail "the service runs as user $(status_field Uid), not $uid"
+if [ "$uid" != 0 ]; then
+	# CAP_NET_ADMIN is capability 12, and nothing else.
+	[ "$(status_field CapEff)" = 0000000000001000 ] || fail "the service's capabilities are $(status_field CapEff), not CAP_NET_ADMIN alone"
+	echo "running as user $uid with CAP_NET_ADMIN"
+fi
 
 step "configuration and rule list"
 config=$state/config.yaml
 [ "$(stat -c %a "$config")" = 600 ] || fail "config.yaml is not private"
+[ "$(stat -c %u "$config")" = "$uid" ] || fail "config.yaml is not the service user's"
 grep -q "state_dir: \"$state\"" "$config" || fail "config.yaml does not name the state folder"
 seed=$(find "$state" -maxdepth 1 -name 'gfwlist-*.txt' | head -n 1)
 [ -n "$seed" ] && cmp -s "$seed" "$install/share/gfwlist.txt" || fail "the GFWList snapshot is not the rule-list cache"
 echo "config.yaml and $(basename "$seed") written"
 
 step "the device reports it is signed out"
+# The launcher runs the settings program as the service's user.
+as_service() {
+	if [ "$uid" = 0 ]; then
+		"$@"
+	else
+		setpriv --reuid="$uid" --regid="$uid" --clear-groups -- "$@"
+	fi
+}
 settings() {
-	(cd "$install" && env GIZLET_SERVICE_ID=$id GIZLET_SERVICE_DIR="$install" GIZLET_STATE_DIR="$state" GIZLET_RUNTIME_DIR="$runtime" GIZLET_LANG=en "$install/bin/tailsplit-service" settings "$@")
+	(cd "$install" && as_service env GIZLET_SERVICE_ID=$id GIZLET_SERVICE_DIR="$install" GIZLET_STATE_DIR="$state" GIZLET_RUNTIME_DIR="$runtime" GIZLET_LANG=en "$install/bin/tailsplit-service" settings "$@")
 }
 i=0
 until settings show | jq -e '.rows | any(.id == "login")' >/dev/null; do

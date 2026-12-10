@@ -174,7 +174,20 @@ func TestLoadSpec(t *testing.T) {
 	if len(spec.Subcategories) != 1 || spec.Subcategories[0] != "network" {
 		t.Errorf("gizlet.toml subcategories: %v", spec.Subcategories)
 	}
+	withCapabilities := func(kind, list string) string {
+		text := strings.Replace(testSpec, `entry = "bin/example"`, "entry = \"bin/example\"\ncapabilities = "+list, 1)
+		return strings.Replace(text, `kind = "service"`, `kind = "`+kind+`"`, 1)
+	}
+	all := filepath.Join(t.TempDir(), "gizlet.toml")
+	writeFile(t, all, []byte(withCapabilities("service", `["CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE", "CAP_NET_RAW"]`)), 0o644)
+	if spec, err := loadSpec(all); err != nil || len(spec.Packages[0].Capabilities) != 3 {
+		t.Errorf("the three network capabilities were refused: %v", err)
+	}
 	for name, text := range map[string]string{
+		"other capability": withCapabilities("service", `["CAP_SYS_ADMIN"]`),
+		"lowercase":        withCapabilities("service", `["cap_net_admin"]`),
+		"twice":            withCapabilities("service", `["CAP_NET_ADMIN", "CAP_NET_ADMIN"]`),
+		"app capabilities": withCapabilities("app", `["CAP_NET_ADMIN"]`),
 		"unknown key":      testSpec + "colour = \"#ffffff\"\n",
 		"service category": strings.Replace(testSpec, `kind = "service"`, "kind = \"service\"\ncategory = \"app\"", 1),
 		"bad kind":         strings.Replace(testSpec, `kind = "service"`, `kind = "daemon"`, 1),
@@ -188,6 +201,53 @@ func TestLoadSpec(t *testing.T) {
 		if _, err := loadSpec(file); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// The service creates a TUN interface and changes routes and policy rules,
+// which a Gizlet OS that runs services as their own users allows only with
+// CAP_NET_ADMIN declared in manifest.json.
+func TestManifestDeclaresNetAdmin(t *testing.T) {
+	spec, err := loadSpec("../../gizlet.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(spec.manifest(spec.Packages[0], "icon.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(text, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := manifest["capabilities"].([]any); !ok || len(got) != 1 || got[0] != "CAP_NET_ADMIN" {
+		t.Errorf("manifest.json capabilities = %v, want [CAP_NET_ADMIN]", manifest["capabilities"])
+	}
+
+	// pack writes them into the package's manifest.json, after the entry.
+	root := t.TempDir()
+	specFile, stage := stageExample(t, root)
+	declared := strings.Replace(testSpec, `entry = "bin/example"`, "entry = \"bin/example\"\ncapabilities = [\"CAP_NET_ADMIN\"]", 1)
+	writeFile(t, specFile, []byte(declared), 0o644)
+	out, err := pack(specFile, stage, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	rc, err := zr.Open("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	buf.ReadFrom(rc)
+	rc.Close()
+	want := "  \"entry\": \"bin/example\",\n  \"capabilities\": [\n    \"CAP_NET_ADMIN\"\n  ],\n  \"icon\": \"icon.png\"\n"
+	if !strings.Contains(buf.String(), want) {
+		t.Errorf("manifest.json =\n%s", buf.String())
 	}
 }
 

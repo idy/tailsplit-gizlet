@@ -48,6 +48,8 @@ jobs:
             -DBUILD_SHARED_LIBS=ON -DBUILD_EXAMPLES=OFF -DGLFW_BUILD_WAYLAND=OFF -DGLFW_BUILD_X11=ON
           cmake --build "$RUNNER_TEMP/raylib" --parallel
           sudo env SMOKE_RAYLIB_LIB="$RUNNER_TEMP/raylib/raylib" ./scripts/smoke-test.sh dist/*.gzl
+      - name: Smoke-test the service as its own user with CAP_NET_ADMIN
+        run: sudo env SMOKE_UID=20000 SMOKE_RAYLIB_LIB="$RUNNER_TEMP/raylib/raylib" ./scripts/smoke-test.sh dist/*.gzl
       - run: sha256sum dist/*.gzl | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

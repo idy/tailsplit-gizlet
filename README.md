@@ -10,6 +10,7 @@ Store page: [gizlet.io/github.com/idy/tailsplit-gizlet](https://gizlet.io/github
 | Package | `io.github.idy.tailsplit-<version>-aarch64-unknown-linux-gnu-lite.gzl` |
 | Contains | TailSplit 0.9.13 (sing-box 1.14 with an embedded Tailscale device), static ARM64, and the GFWList snapshot of 2026-12-04 |
 | Needs | Gizlet OS 0.4.30 or newer, whose kernel has TUN devices and policy routing to connect (older kernels can sign in and choose an exit node), and an exit node in your tailnet |
+| Runs as | Its own user with only `CAP_NET_ADMIN` on a Gizlet OS that runs services as their own users; root on earlier Gizlet OS |
 
 ## Installing
 
@@ -78,12 +79,22 @@ While the switch is on, the service connects at boot, tries again every 30 secon
 | Path | Holds |
 | --- | --- |
 | `/data/device/packages/services/io.github.idy.tailsplit/` | `bin/tailsplit-service` (the service, settings helper and CLI), `bin/tailsplit` (CLI wrapper), `bin/tailsplit-settings`, `share/gfwlist.txt` (the snapshot), `licenses/` |
-| `<profile>/services/io.github.idy.tailsplit/` | Its state (`GIZLET_STATE_DIR`): `config.yaml`, the device's keys under `tailscale/` and the rule-list cache; each profile signs in on its own |
-| `/run/gizlet-services/io.github.idy.tailsplit/tailsplit.sock` | The control socket (`GIZLET_RUNTIME_DIR`), gone when the service stops |
+| `<profile>/services/io.github.idy.tailsplit/` | Its state (`GIZLET_STATE_DIR`), owned by the service's user: `config.yaml`, the device's keys under `tailscale/`, the rule-list cache and received Taildrop files; each profile signs in on its own |
+| `/run/gizlet-services/io.github.idy.tailsplit/tailsplit.sock` | The control socket (`GIZLET_RUNTIME_DIR`), readable only by the service's user (and root), gone when the service stops |
 
 `bin/tailsplit-service` is one static Go program built on the `github.com/idy/tailsplit` library. It keeps `config.yaml` and runs one device operation at a time: signing in, listing exit nodes, connecting, pinging, signing out. Connecting runs TailSplit's engine (sing-box with an embedded Tailscale device, `with_gvisor`), which creates a TUN interface, steers traffic to it with policy routing in table 2022, answers DNS with fake IPs and routes each connection directly or through the exit node; disconnecting removes all of it. The Go runtime is held near 48 MiB (`GOMEMLIMIT`, `GOGC=25`) beside games on a 1 GB handheld. [Service](cmd/tailsplit-service/daemon.go)
 
 The settings program (Rust and rayui 0.5.0, linked to Runtime 1's `libraylib.so.600`) shows the page `tailsplit-service settings show` prints, in the [service-settings protocol](https://github.com/gizlet/os/blob/main/launcher/README.md#service-settings) plus a `select` row whose choices open in a dialog, and sends changes with `settings set ID VALUE` and `settings press ID`. Each helper command finishes within 16 seconds; longer actions continue in the service and the page shows them as busy. [Program](settings/src/app.rs) · [Page](cmd/tailsplit-service/page.go)
+
+### Without root
+
+On a Gizlet OS that runs every Store service as its own user, TailSplit runs as its own user and group with one kernel capability, `CAP_NET_ADMIN`, which `gizlet.toml` declares (`capabilities` in `[[packages]]`, copied to `manifest.json`). Gizlet OS grants it as an ambient capability and nothing else, and earlier Gizlet OS ignores the field and runs the service as root as before. What needs it, all while connected:
+
+- creating the TUN interface through `/dev/net/tun`;
+- adding its routes and policy rules in table 2022, and removing them, over netlink (the service never runs `ip`);
+- setting loose reverse-path filtering on its own TUN interface (`net.ipv4.conf.<tun>.rp_filter`, a network sysctl that `CAP_NET_ADMIN` may write; the engine goes on without it).
+
+Its own connections stay out of the TUN by binding to the Wi-Fi interface, which needs no capability on Gizlet OS's Linux 7 kernel. The service writes only to its state and runtime folders, and leaves `/etc` and DNS settings alone: DNS is answered inside the TUN. Pings through the TUN to addresses that go direct use a raw ICMP socket when root and the kernel's unprivileged ICMP sockets otherwise. Those work when `net.ipv4.ping_group_range` includes the service's group, as systemd's default does; if it does not, only such pings fail, not TCP or UDP. The latency test to the exit node is a Tailscale ping and needs no privilege. The settings program runs as the same user: it reaches the control socket, and starting the service from the page runs `gizlet service start io.github.idy.tailsplit`, which the system allows a service's own settings program. Over SSH as root, `bin/tailsplit` works as before.
 
 ## Building
 
@@ -93,7 +104,10 @@ Building on Linux or macOS requires `sh`, `curl`, `tar` with xz, `unsquashfs`, a
 ./scripts/dev.sh package           # dist/io.github.idy.tailsplit-<version>-aarch64-unknown-linux-gnu-lite.gzl
 ./scripts/dev.sh test              # gofmt, go vet, Go and Rust unit tests, verification of dist/*.gzl
 sudo env SMOKE_RAYLIB_LIB=/path/to/raylib/lib ./scripts/smoke-test.sh dist/*.gzl   # ARM64 Linux, systemd, Xvfb and desktop raylib 6
+sudo env SMOKE_UID=20000 SMOKE_RAYLIB_LIB=/path/to/raylib/lib ./scripts/smoke-test.sh dist/*.gzl   # the same as user 20000 with CAP_NET_ADMIN
 ```
+
+The smoke test runs the service as root, as earlier Gizlet OS does, and with `SMOKE_UID` as that user and group with only the capabilities the manifest declares. It then checks the process's user and capabilities and the owner of its files, and runs the settings helper as that user. `gzl verify` checks that the package's `manifest.json` declares `CAP_NET_ADMIN`.
 
 `build.sh` downloads Go 1.27.4, Rust 1.100.0 and zig 0.17.1, the GFWList snapshot and its license, and checks each against [upstream.env](upstream.env); checks that `go.mod` links the pinned TailSplit; builds the service static (`CGO_ENABLED=0`, `-trimpath`) and the settings program for `aarch64-unknown-linux-gnu`, linked by zig against glibc 2.36; collects the license files of every Go module, crate, toolchain part and font; and packs everything in byte order with fixed timestamps. The same commit builds the same package byte for byte; CI builds it twice, once with empty caches, and compares.
 
@@ -103,7 +117,7 @@ To update TailSplit, change `TAILSPLIT_VERSION` in `upstream.env`, run `go get g
 
 ## Releasing
 
-Pull requests and pushes run `CI` on GitHub's ARM64 runner: build, rebuild and compare, tests, and the systemd smoke test. Every push to `main` publishes a GitHub pre-release tagged `v<version>-dev.<run number>` and the matching package on the Store's dev channel. To publish stable, push the tag `v<version>` on a commit in `main` whose `gizlet.toml` declares that version, then raise `version` for the next cycle.
+Pull requests and pushes run `CI` on GitHub's ARM64 runner: build, rebuild and compare, tests, and the systemd smoke test, as root and as its own user with `CAP_NET_ADMIN`. Every push to `main` publishes a GitHub pre-release tagged `v<version>-dev.<run number>` and the matching package on the Store's dev channel. To publish stable, push the tag `v<version>` on a commit in `main` whose `gizlet.toml` declares that version, then raise `version` for the next cycle.
 
 ## License
 

@@ -41,6 +41,9 @@ type Package struct {
 	Entry  string `toml:"entry"`
 	// The service's settings program, which the launcher's page for it runs.
 	Settings string `toml:"settings"`
+	// The kernel capabilities the service runs with on a Gizlet OS that runs
+	// services as their own users: only the network ones in allowedCapabilities.
+	Capabilities []string `toml:"capabilities"`
 }
 
 // Manifest is a package's manifest.json, schema 2. Field order follows the format's examples.
@@ -59,6 +62,7 @@ type Manifest struct {
 	Tier         string            `json:"tier"`
 	Entry        string            `json:"entry"`
 	Settings     string            `json:"settings,omitempty"`
+	Capabilities []string          `json:"capabilities,omitempty"`
 	Icon         string            `json:"icon,omitempty"`
 }
 
@@ -66,6 +70,8 @@ var (
 	idPattern      = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)+$`)
 	versionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+-]{0,63}$`)
 	partPattern    = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	// What a service may declare; the Store and devices refuse anything else.
+	allowedCapabilities = map[string]bool{"CAP_NET_ADMIN": true, "CAP_NET_BIND_SERVICE": true, "CAP_NET_RAW": true}
 )
 
 func loadSpec(path string) (*Spec, error) {
@@ -118,8 +124,30 @@ func loadSpec(path string) (*Spec, error) {
 				return nil, fmt.Errorf("%s: settings: %w", path, err)
 			}
 		}
+		if err := checkCapabilities(spec.Kind, pkg.Capabilities); err != nil {
+			return nil, fmt.Errorf("%s: capabilities: %w", path, err)
+		}
 	}
 	return &spec, nil
+}
+
+// checkCapabilities allows a service only the network capabilities Gizlet OS
+// grants, each once.
+func checkCapabilities(kind string, capabilities []string) error {
+	if len(capabilities) > 0 && kind != "service" {
+		return fmt.Errorf("only a service declares capabilities")
+	}
+	seen := map[string]bool{}
+	for _, capability := range capabilities {
+		if !allowedCapabilities[capability] {
+			return fmt.Errorf("%q is not one of CAP_NET_ADMIN, CAP_NET_BIND_SERVICE, CAP_NET_RAW", capability)
+		}
+		if seen[capability] {
+			return fmt.Errorf("%s is listed twice", capability)
+		}
+		seen[capability] = true
+	}
+	return nil
 }
 
 // checkName refuses anything but a canonical relative path of portable parts.
@@ -151,6 +179,7 @@ func (s *Spec) manifest(pkg Package, icon string) Manifest {
 		Tier:         pkg.Tier,
 		Entry:        pkg.Entry,
 		Settings:     pkg.Settings,
+		Capabilities: pkg.Capabilities,
 		Icon:         icon,
 	}
 }

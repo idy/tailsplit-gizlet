@@ -150,6 +150,10 @@ func verify(specPath string, upstream Upstream, file string) error {
 	if cli, ok := contents["bin/tailsplit"]; !ok || modes["bin/tailsplit"]&0o111 == 0 || !bytes.HasPrefix(cli, []byte("#!/bin/sh\n")) {
 		return fmt.Errorf("bin/tailsplit is missing, not executable or not a shell script")
 	}
+	// It creates a TUN interface and changes routes and policy rules while connected.
+	if !reflect.DeepEqual(manifest.Capabilities, []string{"CAP_NET_ADMIN"}) {
+		return fmt.Errorf("manifest.json declares the capabilities %q, not [CAP_NET_ADMIN]", manifest.Capabilities)
+	}
 	if manifest.Settings != "bin/tailsplit-settings" {
 		return fmt.Errorf("the settings program is %q, not bin/tailsplit-settings", manifest.Settings)
 	}
