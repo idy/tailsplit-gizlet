@@ -107,7 +107,7 @@ sudo env SMOKE_RAYLIB_LIB=/path/to/raylib/lib ./scripts/smoke-test.sh dist/*.gzl
 sudo env SMOKE_UID=20000 SMOKE_RAYLIB_LIB=/path/to/raylib/lib ./scripts/smoke-test.sh dist/*.gzl   # the same as user 20000 with CAP_NET_ADMIN
 ```
 
-The smoke test runs the service as root, as earlier Gizlet OS does, and with `SMOKE_UID` as that user and group with only the capabilities the manifest declares. It then checks the process's user and capabilities and the owner of its files, and runs the settings helper as that user. `gzl verify` checks that the package's `manifest.json` declares `CAP_NET_ADMIN`.
+The smoke test runs the service as root, as earlier Gizlet OS does, and with `SMOKE_UID` as that user and group with only the capabilities the manifest declares. systemd needs the UID to resolve, so the test adds a temporary `gizlet-smoke` user and group when it has none. It then checks the process's user and capabilities and the owner of its files, and runs the settings helper as that user. `gzl verify` checks that the package's `manifest.json` declares `CAP_NET_ADMIN`.
 
 `build.sh` downloads Go 1.27.4, Rust 1.100.0 and zig 0.17.1, the GFWList snapshot and its license, and checks each against [upstream.env](upstream.env); checks that `go.mod` links the pinned TailSplit; builds the service static (`CGO_ENABLED=0`, `-trimpath`) and the settings program for `aarch64-unknown-linux-gnu`, linked by zig against glibc 2.36; collects the license files of every Go module, crate, toolchain part and font; and packs everything in byte order with fixed timestamps. The same commit builds the same package byte for byte; CI builds it twice, once with empty caches, and compares.
 

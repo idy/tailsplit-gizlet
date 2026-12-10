@@ -18,7 +18,9 @@
 # only the capabilities its manifest declares (AmbientCapabilities= and
 # CapabilityBoundingSet=), in a state folder owned by N, and the settings
 # helper runs as N too, as a Gizlet OS that runs services as their own users
-# does; the test then also checks the process's user and capabilities.
+# does; the test then also checks the process's user and capabilities. When N
+# has no user or group entry, which systemd needs, it adds one named
+# gizlet-smoke for the test.
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 FILE.gzl" >&2; exit 2; }
@@ -27,6 +29,9 @@ set -eu
 package=$(readlink -f "$1")
 uid=${SMOKE_UID:-0}
 case $uid in '' | *[!0-9]*) echo "SMOKE_UID must be a number" >&2; exit 2 ;; esac
+# A user and group the test adds for SMOKE_UID, removed at the end.
+added_user=
+added_group=
 
 id=io.github.idy.tailsplit
 unit=gizlet-service-$id.service
@@ -52,6 +57,8 @@ cleanup() {
 	rm -f "/run/systemd/system/$unit"
 	systemctl daemon-reload
 	rm -rf "$work"
+	[ -z "$added_user" ] || userdel "$added_user" 2>/dev/null || true
+	[ -z "$added_group" ] || groupdel "$added_group" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -89,6 +96,16 @@ network_snapshot >"$before"
 # above it only let it through, as on the device.
 account=
 if [ "$uid" != 0 ]; then
+	# systemd resolves User= and Group= through NSS, numeric ones too, so a
+	# UID without an entry gets a temporary one.
+	if ! getent group "$uid" >/dev/null; then
+		groupadd --system --gid "$uid" gizlet-smoke
+		added_group=gizlet-smoke
+	fi
+	if ! getent passwd "$uid" >/dev/null; then
+		useradd --system --uid "$uid" --gid "$uid" --no-create-home --home-dir / --shell /usr/sbin/nologin gizlet-smoke
+		added_user=gizlet-smoke
+	fi
 	capabilities=$(jq -r '.capabilities // [] | join(" ")' "$install/manifest.json")
 	account="User=$uid
 Group=$uid
@@ -121,7 +138,7 @@ StandardInput=null
 $account
 UNIT
 systemctl daemon-reload
-systemctl start "$unit"
+systemctl start "$unit" || fail "the unit did not start"
 
 wait_for_socket() {
 	i=0
@@ -234,7 +251,7 @@ echo "state: $(cd "$state" && find . -mindepth 1 -maxdepth 1 | sort | tr '\n' ' 
 step "restart keeps the state"
 sum=$(sha256sum "$config" | cut -d' ' -f1)
 devices=$(cd "$state/tailscale" && find . -type f | sort | xargs sha256sum)
-systemctl start "$unit"
+systemctl start "$unit" || fail "the unit did not start again"
 wait_for_socket
 [ "$(sha256sum "$config" | cut -d' ' -f1)" = "$sum" ] || fail "config.yaml changed on restart"
 grep -q -- '- 192.168.50.0/24' "$config" || fail "the direct rule was lost"
