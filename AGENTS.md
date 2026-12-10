@@ -12,7 +12,7 @@ Run these from the repository root on Linux or macOS. `./scripts/dev.sh test` mu
 | `./scripts/dev.sh build` | Builds the package with the pinned toolchains, like `package` |
 | `./scripts/dev.sh test` | Checks formatting, vets and unit-tests the Go code, unit-tests the settings program, then verifies `dist/*.gzl` |
 | `./scripts/dev.sh package` | Writes the `.gzl` package declared in `gizlet.toml` to `dist/` |
-| `sudo ./scripts/smoke-test.sh dist/*.gzl` | Runs the package under systemd on ARM64 Linux, as CI does |
+| `sudo ./scripts/smoke-test.sh dist/*.gzl` | Runs the package under systemd on ARM64 Linux as root, as CI does; with `SMOKE_UID=20000` as that user with only the manifest's capabilities, as CI also does |
 
 ## Gizlet rules
 
@@ -22,6 +22,7 @@ Run these from the repository root on Linux or macOS. `./scripts/dev.sh test` mu
 - Every Gizlet service must provide a settings program ([service settings](https://github.com/gizlet/os/blob/main/launcher/README.md#settings)). Ours is `settings/` (Rust and released rayui, linked to Runtime 1 raylib) over `tailsplit-service settings` (`cmd/tailsplit-service/settings.go` and `page.go`). Design it for 640×480 with the D-pad, A and B, following `GIZLET_SWAP_AB`. Keep every label in English and Simplified Chinese, chosen from `GIZLET_LANG`; `SEED_ZH` in `settings/src/app.rs` must hold every Chinese character, which a Go test checks. Keep each helper command within its 16-second deadline; longer work continues in the daemon and shows as busy.
 - Sign-in is by QR code only. Turning off key expiry happens in the Tailscale admin console, which the page opens with a second code; never add auth-key entry or ask for admin credentials.
 - The service changes routes, DNS and the TUN interface only while connected, and leaves none of them behind when it disconnects or stops; it writes only to `GIZLET_STATE_DIR` and `GIZLET_RUNTIME_DIR`. Keep Global mode's local network direct by default so SSH stays reachable.
+- The service needs no root: newer Gizlet OS runs it as its own user with only the capabilities in `gizlet.toml`'s `capabilities` (`CAP_NET_ADMIN`; the format allows only `CAP_NET_ADMIN`, `CAP_NET_BIND_SERVICE` and `CAP_NET_RAW`), and older Gizlet OS runs it as root, so both must work. Do not add writes outside the state and runtime folders, files in `/etc` or `/run`, other sysctls or `ip` commands; the "Without root" section of `README.md` lists what the capability covers.
 - Ship only code the project may redistribute, keeping the license notices of TailSplit, sing-box, their modules and GFWList.
 - Keep `README.md`, the about pages in `store/` and this file current when commands, settings, structure or rules change.
 

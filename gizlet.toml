@@ -27,3 +27,7 @@ target = "aarch64-unknown-linux-gnu"
 tier = "lite"
 entry = "bin/tailsplit-service"
 settings = "bin/tailsplit-settings"
+# On a Gizlet OS that runs services as their own users, the service runs with
+# only this capability, for its TUN interface, routes and policy rules. Older
+# Gizlet OS runs it as root.
+capabilities = ["CAP_NET_ADMIN"]
